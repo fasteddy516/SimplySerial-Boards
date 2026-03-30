@@ -8,14 +8,17 @@ on:
 jobs:
   update-boards:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       TZ: America/Toronto
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Set Up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
@@ -24,29 +27,14 @@ jobs:
 
       - name: Fetch Latest Released boards.json as released_boards.json
         env:
-          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "Fetching latest release tag..."
-          LATEST_RELEASE=$(curl -s -H "Authorization: token $GH_PAT" \
-            https://api.github.com/repos/${{ github.repository }}/releases/latest | jq -r '.tag_name // empty')
-
-          if [ -z "$LATEST_RELEASE" ]; then
-            echo "No previous release found. Proceeding without downloading boards.json."
-            exit 0
+          echo "Fetching latest release boards.json..."
+          if gh release download --repo ${{ github.repository }} --pattern "boards.json" --output released_boards.json 2>/dev/null; then
+            echo "Downloaded boards.json from latest release."
+          else
+            echo "No previous release or boards.json not found. Proceeding without it."
           fi
-
-          echo "Latest release found: $LATEST_RELEASE"
-          
-          ASSET_URL=$(curl -s -H "Authorization: token $GH_PAT" \
-            https://api.github.com/repos/${{ github.repository }}/releases/tags/$LATEST_RELEASE | jq -r '.assets[]? | select(.name=="boards.json") | .browser_download_url // empty')
-
-          if [ -z "$ASSET_URL" ]; then
-            echo "No boards.json found in the latest release. Proceeding without it."
-            exit 0
-          fi
-
-          echo "Downloading latest boards.json from $ASSET_URL"
-          curl -L -H "Authorization: token $GH_PAT" -o released_boards.json "$ASSET_URL"
 
       - name: Run Update Script and Determine Changes
         id: run_update
@@ -63,16 +51,12 @@ jobs:
         run: echo "TAG_NAME=$(jq -r '.version' boards.json | sed 's/:/-/g')" >> $GITHUB_ENV
 
       - name: Create Release
-        id: create_release
-        uses: softprops/action-gh-release@v2
         if: env.CHANGES_DETECTED == 'true'
-        with:
-          tag_name: ${{ env.TAG_NAME }}
-          name: "${{ env.TAG_NAME }}"
-          body_path: changes.txt
-          draft: false
-          prerelease: false
-          files: |
-            boards.json
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ env.TAG_NAME }}" \
+            --repo ${{ github.repository }} \
+            --title "${{ env.TAG_NAME }}" \
+            --notes-file changes.txt \
+            boards.json
