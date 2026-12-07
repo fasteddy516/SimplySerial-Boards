@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -161,15 +162,29 @@ for file in files:
     with open(str(file), encoding="utf-8") as f:
         b = Board()
         b.file = str(file)[len(str(cp_path)) + 1 :]
-        for line in f.readlines():
-            if line.find("USB_VID") >= 0:
-                b.vid = line.upper().split("0X")[1].strip()[:4].zfill(4)
-            elif line.find("USB_PID") >= 0:
-                b.pid = line.upper().split("0X")[1].strip()[:4].zfill(4)
-            elif line.find("USB_MANUFACTURER") >= 0:
-                b.make = line.split('"')[1].strip()
-            elif line.find("USB_PRODUCT") >= 0:
-                b.model = line.split('"')[1].strip()
+        for line_number, line in enumerate(f, 1):
+            key, separator, value = line.partition("=")
+            key = key.strip()
+            if not separator or key not in ("USB_VID", "USB_PID", "USB_MANUFACTURER", "USB_PRODUCT"):
+                continue
+            value = value.strip()
+            if key in ("USB_VID", "USB_PID"):
+                match = re.fullmatch(r"0[xX]([0-9a-fA-F]{1,4})\s*(?:#.*)?", value)
+                if not match:
+                    raise ValueError(f"{file}:{line_number}: invalid {key} value: {value}")
+                usb_id = match.group(1).upper().zfill(4)
+                if key == "USB_VID":
+                    b.vid = usb_id
+                else:
+                    b.pid = usb_id
+            else:
+                match = re.fullmatch(r'"([^"]*)"\s*(?:#.*)?', value)
+                if not match:
+                    raise ValueError(f"{file}:{line_number}: invalid {key} value: {value}")
+                if key == "USB_MANUFACTURER":
+                    b.make = match.group(1).strip()
+                else:
+                    b.model = match.group(1).strip()
         if b.is_complete():
             if b.id in board_ids:
                 if b == boards[find_board(boards, b.id)]:
